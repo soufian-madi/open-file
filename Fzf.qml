@@ -21,6 +21,8 @@ Item {
   property var manifest: null
 
   property bool opened: false
+  property string openMode: "edit"
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   property var dirs: []
   property int activeIndex: -1
   property int selectedIndex: 0
@@ -148,6 +150,10 @@ Item {
   function toggle() {
     if (root.opened) root.dismiss()
     else root.open("{}")
+  }
+
+  function toggleOpenMode() {
+    root.openMode = root.openMode === "edit" ? "view" : "edit"
   }
 
   function loadHome() {
@@ -303,7 +309,7 @@ Item {
     if (index < 0 || index >= resultModel.count) return
     var fullPath = root.dirs[root.activeIndex].path + "/" + resultModel.get(index).path
     root.dismiss()
-    Quickshell.execDetached(OpenCommand.command(fullPath))
+    Quickshell.execDetached(OpenCommand.command(fullPath, root.openMode))
   }
 
   // The preview follows the selection after a short pause, so holding a
@@ -730,7 +736,10 @@ Item {
                   } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     root.activateIndex(root.selectedIndex)
                     event.accepted = true
-                   } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                  } else if (control && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)) {
+                    if (!event.isAutoRepeat) root.toggleOpenMode()
+                    event.accepted = true
+                  } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
                     root.completeDirectory()
                     event.accepted = true
                   }
@@ -879,6 +888,7 @@ Item {
               model: root.activeIndex === -1
                 ? [
                     { keys: "Tab", action: "Complete folder" },
+                    { keys: "Ctrl+Tab", action: strings.t(root.openMode === "edit" ? "mode.edit" : "mode.view"), toggleMode: true },
                     { keys: "Esc", action: "Close" }
                   ]
                 : [
@@ -886,6 +896,7 @@ Item {
                     { keys: "PgUp PgDn", action: "Page" },
                     { keys: "Enter", action: "Open" },
                     { keys: "Tab", action: "Complete folder" },
+                    { keys: "Ctrl+Tab", action: strings.t(root.openMode === "edit" ? "mode.edit" : "mode.view"), toggleMode: true },
                     { keys: "Esc", action: "Clear" }
                   ]
 
@@ -914,6 +925,17 @@ Item {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
                   }
+
+                  MouseArea {
+                    width: shortcut.width
+                    height: shortcut.height
+                    enabled: !!shortcut.modelData.toggleMode
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                      root.toggleOpenMode()
+                      root.focusField()
+                    }
+                  }
                 }
 
                 Text {
@@ -921,11 +943,12 @@ Item {
                   text: shortcut.modelData.action
                   textFormat: Text.PlainText
                   color: root.foreground
-                  opacity: 0.58
+                  opacity: shortcut.modelData.toggleMode ? 1 : 0.58
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.caption
                   verticalAlignment: Text.AlignVCenter
                 }
+
               }
             }
           }

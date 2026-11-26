@@ -3,7 +3,12 @@
 // (foot is Omarchy's default terminal since 4.0).
 // Unassociated text/code files should go to the editor, not xdg-open's browser
 // fallback. Explicit associations always take precedence.
-function command(path) {
+function command(path, mode) {
+  // GIO uses the desktop MIME database (including filename extensions).
+  // xdg-mime's generic `file` fallback misidentifies Markdown as text/plain.
+  // View mode delegates directly, without the edit-mode text fallback.
+  if (mode === "view") return ["gio", "open", String(path)]
+
   return ["bash", "-c",
     'mime=$(xdg-mime query filetype "$1")\n' +
     'handler=$(xdg-mime query default "$mime")\n' +

@@ -61,6 +61,7 @@ o.bind("SUPER + ALT + X", "File search", "omarchy-shell shell toggle soufian.ope
 
 - Type: fuzzy-search files and folders across your home directory
 - `Tab`: complete the current folder path
+- `Ctrl+Tab`: toggle Edit / View mode (also clickable in the mode indicator)
 - `Up` / `Down` or `Ctrl+K` / `Ctrl+J`: move the result selection
 - `PageUp` / `PageDown` or `Ctrl+U` / `Ctrl+D`: move by ten results
 - `Enter`: open the selected entry with its default application
@@ -69,10 +70,21 @@ o.bind("SUPER + ALT + X", "File search", "omarchy-shell shell toggle soufian.ope
 
 ## Opening files
 
+**Edit mode** is the default and preserves the original opening behavior.
 Files open through their MIME association (`xdg-mime query filetype` /
 `query default`). Handlers mapped to `nvim.desktop` or `neovim.desktop` launch
 `foot nvim -- <path>`, since `xdg-open` does not reliably start `Terminal=true`
-handlers in this session. Everything else opens with `xdg-open`.
+handlers in this session. Unassociated text/code files also open in Neovim.
+Everything else opens with `xdg-open`.
+
+**View mode** opens files with `gio open`, which uses the desktop's file-type
+database and default application associations. This recognizes Markdown by its
+extension, instead of `xdg-mime`'s generic `file` fallback treating it as plain text.
+There is no plugin-specific editor fallback in View mode. Requires `gio` (GLib).
+
+The indicator in the bottom shortcut row shows the active mode and the `Ctrl+Tab`
+shortcut. Switching modes keeps the search and selection intact. The chosen mode
+lasts while the plugin is loaded; a shell restart returns to Edit mode.
 
 ## Previews
 
