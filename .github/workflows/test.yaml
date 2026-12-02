@@ -32,6 +32,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends fd-find gawk
+          # Match Omarchy: Ubuntu's uutils timeout can leave pipeline
+          # children running after --kill-after.
+          if ! timeout --version | grep -F 'GNU coreutils'; then
+            sudo apt-get install --yes --no-install-recommends gnu-coreutils
+            mkdir -p "$RUNNER_TEMP/gnu-bin"
+            ln -s /usr/bin/gnutimeout "$RUNNER_TEMP/gnu-bin/timeout"
+            echo "$RUNNER_TEMP/gnu-bin" >> "$GITHUB_PATH"
+          fi
           if ! command -v fd >/dev/null 2>&1; then
             sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd
           fi
@@ -44,4 +52,6 @@ jobs:
           fzf --version
 
       - name: Run tests
-        run: node --test
+        run: |
+          timeout --version | grep -F 'GNU coreutils'
+          node --test test/*.test.js
