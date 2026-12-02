@@ -204,7 +204,8 @@ test("force-stops the search pipeline if the ranker ignores TERM", t => {
     try {
       assert.match(fs.readFileSync(stat, "utf8"), /\) Z /, `${name} survived the pipeline deadline`)
     } catch (error) {
-      if (error.code !== "ENOENT") throw error
+      // Reaped before open: ENOENT. Reaped between open and read: ESRCH.
+      if (error.code !== "ENOENT" && error.code !== "ESRCH") throw error
     }
   }
 })
