@@ -113,8 +113,7 @@ The harness covers:
   *after* you set the new `pendingGen`, carrying the old process's output. The
   new process starts only after that. Stamp the generation in `onStarted`
   (`startedGen = pendingGen`) and check that in `onExited`; see
-  `textPreviewProc`. `searchProc` gets away with `pendingGen` only because a
-  debounce separates its kill from the next `exec()`. Probe `Process` and other
+  `textPreviewProc` and `searchProc`. Probe `Process` and other
   Quickshell-only types headless with `qs -p probe.qml` (root `ShellRoot`), since
   `qml6` can't load `Quickshell.Io`.
 - **Many `Text` items are expensive to create:** about 0.15–0.25 ms each. A

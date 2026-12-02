@@ -26,6 +26,20 @@ function resultPaths(stdout) {
   return stdout.toString("utf8").split("\0").filter(Boolean)
 }
 
+function stubBin(t, scripts) {
+  const bin = makeHome(t)
+  for (const [name, script] of Object.entries(scripts)) {
+    fs.writeFileSync(path.join(bin, name), "#!/bin/bash\n" + script + "\n", { mode: 0o755 })
+  }
+  return { ...process.env, PATH: bin + path.delimiter + process.env.PATH }
+}
+
+function smallCandidateBudget(plan, count, bytes) {
+  // Only test fixtures use smaller caps; the production limits are fixed.
+  plan.command.splice(-2, 2, String(count), String(bytes))
+  return plan
+}
+
 test("searches files and folders with hidden entries but without excluded directories", t => {
   const home = makeHome(t)
   fs.mkdirSync(path.join(home, "Documents", "Tax papers"), { recursive: true })
@@ -110,6 +124,89 @@ test("limits output bytes without emitting a partial path", t => {
   assert.ok(result.stdout.length <= 45)
   assert.equal(result.stdout.at(-1), 0)
   assert.ok(resultPaths(result.stdout).length < 10)
+})
+
+test("limits the walk and the count sent to fzf, not just displayed results", t => {
+  const home = makeHome(t)
+  const env = stubBin(t, {
+    fd: 'printf "%s\\n" "$@" > fd-args; printf "one\\0two\\0three\\0four\\0"',
+    fzf: 'if [[ $1 == --help ]]; then exit 0; fi; tee fzf-input'
+  })
+  const plan = smallCandidateBudget(SearchCommand.searchCommand("", home, 1, 262144), 2, 1024)
+  const result = run(plan, env)
+
+  assert.equal(result.status, SearchCommand.candidateLimitExitCode, result.stderr.toString())
+  assert.match(fs.readFileSync(path.join(home, "fd-args"), "utf8"), /\n--max-results\n3\n/)
+  assert.equal(fs.readFileSync(path.join(home, "fzf-input"), "utf8"), "one\0two\0")
+  assert.deepEqual(resultPaths(result.stdout), ["one"])
+})
+
+test("only sends complete NUL-delimited paths within the byte cap to fzf", t => {
+  const home = makeHome(t)
+  const first = "ä\nname\0"
+  const env = stubBin(t, {
+    fd: `printf '${first.slice(0, -1)}\\0next-long-name\\0'`,
+    fzf: 'if [[ $1 == --help ]]; then exit 0; fi; tee fzf-input'
+  })
+  const plan = smallCandidateBudget(SearchCommand.searchCommand("", home, 200, 262144),
+    100, Buffer.byteLength(first) + 2)
+  const result = run(plan, env)
+
+  assert.equal(result.status, SearchCommand.candidateLimitExitCode, result.stderr.toString())
+  assert.equal(fs.readFileSync(path.join(home, "fzf-input"), "utf8"), first)
+  assert.equal(result.stdout.toString(), first)
+})
+
+test("does not mark a search or completion limited when candidates exactly fit", t => {
+  const home = makeHome(t)
+  fs.mkdirSync(path.join(home, "one"))
+  fs.mkdirSync(path.join(home, "two"))
+  for (const build of [SearchCommand.searchCommand, SearchCommand.completionCommand]) {
+    const plan = smallCandidateBudget(build("", home, 200, 262144), 2, 10)
+    const result = run(plan)
+    assert.equal(result.status, 0, result.stderr.toString())
+    assert.deepEqual(new Set(resultPaths(result.stdout)), new Set(["one/", "two/"]))
+  }
+})
+
+test("keeps partial matches when real fd hits a closed pipe at the byte cap", t => {
+  const home = makeHome(t)
+  // More than a pipe buffer, so head can finish before fd has finished writing.
+  for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(home, "x".repeat(200) + i), "")
+  const plan = smallCandidateBudget(SearchCommand.searchCommand("x", home, 200, 262144), 1000, 1000)
+  const result = run(plan)
+  assert.equal(result.status, SearchCommand.candidateLimitExitCode, result.stderr.toString())
+  assert.equal(resultPaths(result.stdout).length, 4)
+})
+
+test("sets a total deadline for stalled directory discovery in Tab completion", t => {
+  const home = makeHome(t)
+  // A candidate arriving before the stall must not make the deadline slide.
+  const env = stubBin(t, { fd: 'printf "folder/\\0"; exec sleep 15' })
+  const result = run(SearchCommand.completionCommand("folder", home, 1, 262144), env)
+  assert.ifError(result.error)
+  assert.equal(result.status, 124, result.stderr.toString())
+})
+
+test("force-stops the search pipeline if the ranker ignores TERM", t => {
+  const home = makeHome(t)
+  const env = stubBin(t, {
+    fd: 'printf "folder/\\0"; trap "" TERM; echo "$$" > fd-pid; exec sleep 15',
+    fzf: 'if [[ $1 == --help ]]; then exit 0; fi; trap "" TERM; echo "$$" > fzf-pid; exec sleep 15'
+  })
+  const result = run(SearchCommand.searchCommand("folder", home, 200, 262144), env)
+  assert.ifError(result.error)
+  assert.ok(result.signal === "SIGKILL" || result.status === 137, `status ${result.status}, signal ${result.signal}`)
+  for (const name of ["fd", "fzf"]) {
+    const pid = fs.readFileSync(path.join(home, `${name}-pid`), "utf8").trim()
+    // An exited process may still be a zombie until the OS reaps it.
+    const stat = `/proc/${pid}/stat`
+    try {
+      assert.match(fs.readFileSync(stat, "utf8"), /\) Z /, `${name} survived the pipeline deadline`)
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error
+    }
+  }
 })
 
 test("treats no matches as a successful empty result", t => {

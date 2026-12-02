@@ -1,4 +1,7 @@
 {
   "mode.edit": "Edit mode",
-  "mode.view": "View mode"
+  "mode.view": "View mode",
+  "search.limited": "Search limit reached. Try a narrower folder.",
+  "search.timeout": "Search timed out. Try a narrower folder.",
+  "search.startFailed": "Could not start the search."
 }

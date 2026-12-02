@@ -69,7 +69,7 @@ test("sanitizes pasted text into one bounded line", () => {
 test("swallows TextInput's native clipboard reads in the search field", () => {
   const input = qml.match(/\n(\s*)TextInput \{\n[\s\S]*?\n\1\}\n/)[0]
   // Ctrl+V / Shift+Insert: handled before TextInput's keyPressEvent.
-  assert.match(input, /if \(event\.matches\(StandardKey\.Paste\)\) \{\s*root\.requestPaste\(fieldRow\.index, false\)\s*event\.accepted = true/)
+  assert.match(input, /if \(event\.matches\(StandardKey\.Paste\).*?\) \{\s*root\.requestPaste\(fieldRow\.index, false\)\s*event\.accepted = true/)
   // Middle click: a child MouseArea takes the button before TextInput does.
   assert.match(input, /MouseArea \{[\s\S]*?acceptedButtons: Qt\.MiddleButton[\s\S]*?root\.requestPaste\(fieldRow\.index, true\)/)
   assert.match(input, /maximumLength: root\.maxQueryChars/)
@@ -78,6 +78,29 @@ test("swallows TextInput's native clipboard reads in the search field", () => {
     const source = fs.readFileSync(path.join(root, file), "utf8")
     assert.doesNotMatch(source, /\.paste\(|Clipboard\.text|canPaste|clipboard\(\)/, file)
   }
+})
+
+test("handles Omarchy's terminal copy/paste chords without taking unrelated shortcuts", () => {
+  const body = qml.match(/Keys\.onPressed: function\(event\) \{([\s\S]*?)\n\s*\}\n\s*\n\s*Text \{/)[1]
+  const calls = []
+  const Qt = { ControlModifier: 0x4000000, ShiftModifier: 0x2000000,
+    MetaModifier: 0x10000000, Key_C: 67, Key_V: 86 }
+  const ctx = { Qt, StandardKey: { Paste: "paste" }, fieldRow: { index: 0 },
+    root: { requestPaste(index, primary) { calls.push(["paste", index, primary]) } },
+    input: { copy() { calls.push(["copy"]) } } }
+  const press = vm.runInNewContext(`(function(event) {${body}\n})`, ctx)
+  function key(key, modifiers, nativePaste = false) {
+    const event = { key, modifiers, matches: () => nativePaste, accepted: false }
+    press(event)
+    return event.accepted
+  }
+  const term = Qt.ControlModifier | Qt.ShiftModifier
+  assert.equal(key(Qt.Key_C, term), true)
+  assert.equal(key(Qt.Key_V, term), true)
+  assert.equal(key(Qt.Key_V, Qt.ControlModifier, true), true)
+  assert.equal(key(Qt.Key_C, Qt.ControlModifier), false) // TextInput handles native copy
+  assert.equal(key(Qt.Key_V, term | Qt.MetaModifier), false)
+  assert.deepEqual(calls, [["copy"], ["paste", 0, false], ["paste", 0, false]])
 })
 
 function loadFunction(name, context) {

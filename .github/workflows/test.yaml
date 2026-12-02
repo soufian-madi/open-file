@@ -31,7 +31,7 @@ jobs:
       - name: Install search dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends fd-find
+          sudo apt-get install --yes --no-install-recommends fd-find gawk
           if ! command -v fd >/dev/null 2>&1; then
             sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd
           fi

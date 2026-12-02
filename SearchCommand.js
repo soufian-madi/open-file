@@ -16,13 +16,19 @@ var fdFlags =
   "--exclude .npm --exclude .steam --exclude .gradle --exclude .cua-driver " +
   "--exclude .local/share/Steam --exclude .local/share/Trash --print0 --strip-cwd-prefix"
 
+var maxCandidates = 300000
+var maxCandidateBytes = 32 * 1024 * 1024
+var candidateLimitExitCode = 75
+
 var emitFunction =
   "emit_bounded_results() {\n" +
   "  local max_results=$1 max_bytes=$2 count=0 total=0 result size\n" +
   "  while IFS= read -r -d '' result; do\n" +
   "    result=\"$3$result\"\n" +
   "    size=${#result}\n" +
-  "    if (( count >= max_results || total + size + 1 > max_bytes )); then break; fi\n" +
+  // Drain the bounded fzf stream so an early output cap cannot hide a
+  // candidate-limit status upstream (fzf can stream some filter queries).
+  "    if (( count >= max_results || total + size + 1 > max_bytes )); then cat >/dev/null; break; fi\n" +
   "    printf '%s\\0' \"$result\"\n" +
   "    count=$((count + 1))\n" +
   "    total=$((total + size + 1))\n" +
@@ -31,6 +37,9 @@ var emitFunction =
 
 var searchScript =
   "export LC_ALL=C\n" +
+  // Keep the pipeline's parent alive while its children settle on TERM, so
+  // timeout can still escalate to KILL if a child does not stop.
+  "trap ':' TERM\n" +
   "IFS= read -r -d '' fzf_filter || exit 64\n" +
   "IFS= read -r -d '' directory || exit 64\n" +
   "IFS= read -r -d '' prefix || exit 64\n" +
@@ -51,6 +60,10 @@ var searchScript =
   "  printf 'Required command not found: fzf\\n' >&2\n" +
   "  exit 127\n" +
   "fi\n" +
+  "if ! command -v gawk >/dev/null 2>&1; then\n" +
+  "  printf 'Required command not found: gawk\\n' >&2\n" +
+  "  exit 127\n" +
+  "fi\n" +
   // The quoted --filter record must not become an argument: fzf >= 0.47 reads
   // its options from the inherited file descriptor below, so the query is in
   // neither argv nor the environment. Older fzf has no such channel, and
@@ -62,12 +75,25 @@ var searchScript =
   "else\n" +
   "  export FZF_DEFAULT_OPTS=\"$fzf_filter\" FZF_DEFAULT_OPTS_FILE=\n" +
   "fi\n" +
-  "fd --type f --type d " + fdFlags + " | " +
+  // One extra entry/byte lets us tell a truncated search from one that just
+  // fits. fd stops walking at its cap; head bounds gawk's input even if a
+  // long record straddles the byte cap. RT rejects that incomplete record.
+  "fd --type f --type d " + fdFlags + ' --max-results "$(($3 + 1))" | ' +
+    'head -c "$(($4 + 1))" | ' +
+    'gawk -v count="$3" -v bytes="$4" -v limited=' + candidateLimitExitCode +
+      " 'BEGIN { RS = ORS = \"\\0\" }\n" +
+      "  RT == \"\" || NR > count || (total += length($0) + 1) > bytes { exit limited }\n" +
+      "  { print }' | " +
     "fzf --scheme=path --read0 --print0 | " +
     "emit_bounded_results \"$1\" \"$2\" \"$prefix\"\n" +
   "statuses=(\"${PIPESTATUS[@]}\")\n" +
-  "if (( statuses[0] != 0 && statuses[0] != 141 )); then exit \"${statuses[0]}\"; fi\n" +
-  "if (( statuses[1] != 0 && statuses[1] != 1 && statuses[1] != 141 )); then exit \"${statuses[1]}\"; fi\n" +
+  // fd can report a closed pipe as 1 instead of SIGPIPE. Only accept that
+  // status if the pre-fzf limiter actually reported truncation.
+  "if (( statuses[0] != 0 && statuses[0] != 141 && !(statuses[0] == 1 && statuses[2] == " +
+    candidateLimitExitCode + ") )); then exit \"${statuses[0]}\"; fi\n" +
+  "if (( statuses[1] != 0 && statuses[1] != 141 )); then exit \"${statuses[1]}\"; fi\n" +
+  "if (( statuses[3] != 0 && statuses[3] != 1 && statuses[3] != 141 )); then exit \"${statuses[3]}\"; fi\n" +
+  "if (( statuses[4] != 0 )); then exit \"${statuses[4]}\"; fi\n" +
   "exit \"${statuses[2]}\""
 
 function scope(query) {
@@ -104,8 +130,11 @@ function quotedOptionValue(value) {
 function buildCommand(script, query, directory, maxResults, maxOutputBytes) {
   var scoped = scope(query)
   return {
-    command: ["bash", "-c", script, "bash",
-      String(normalizedLimit(maxResults)), String(normalizedLimit(maxOutputBytes))],
+    // Not --foreground: timeout must signal the entire pipeline's process
+    // group, both at the deadline and when Quickshell cancels the request.
+    command: ["timeout", "--kill-after=0.25s", "2s", "bash", "-c", script, "bash",
+      String(normalizedLimit(maxResults)), String(normalizedLimit(maxOutputBytes)),
+      String(maxCandidates), String(maxCandidateBytes)],
     input: inputRecords([
       "--filter=" + quotedOptionValue(scoped.query),
       String(directory) + "/" + scoped.prefix,
@@ -126,6 +155,7 @@ function completionCommand(query, directory, maxResults, maxOutputBytes) {
 if (typeof module !== "undefined") {
   module.exports = {
     searchScript: searchScript,
+    candidateLimitExitCode: candidateLimitExitCode,
     scope: scope,
     inputRecords: inputRecords,
     quotedOptionValue: quotedOptionValue,

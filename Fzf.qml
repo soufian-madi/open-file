@@ -29,6 +29,7 @@ Item {
   property int searchGen: 0
   property bool searching: false
   property string searchError: ""
+  property bool searchLimited: false
   property bool dirsLoaded: false
   property bool restoring: false
   property bool scopeLoaded: false
@@ -39,6 +40,8 @@ Item {
   readonly property int maxStateBytes: 8192
   readonly property int maxSearchOutputBytes: 262144
   readonly property int maxSearchErrorChars: 8192
+  // Backup for a failed process start or missing exit, not the pipeline's deadline.
+  readonly property int searchTimeout: 2750
 
   readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state"
   readonly property string stateDir: stateHome + "/soufian.open-file"
@@ -109,12 +112,12 @@ Item {
   function resetSearch(clearActive) {
     if (completionProc.running) completionProc.running = false
     debounce.stop()
-    root.searchGen++
-    if (searchProc.running) searchProc.running = false
+    root.cancelSearch()
     if (clearActive) root.activeIndex = -1
     root.selectedIndex = 0
     root.searching = false
     root.searchError = ""
+    root.searchLimited = false
     resultModel.clear()
   }
 
@@ -223,12 +226,12 @@ Item {
 
     // Invalidate and remove the previous result set immediately. Waiting for
     // the debounce would leave stale rows actionable under the new query.
-    root.searchGen++
-    if (searchProc.running) searchProc.running = false
+    root.cancelSearch()
     root.activeIndex = index
     root.selectedIndex = 0
     root.searching = true
     root.searchError = ""
+    root.searchLimited = false
     resultModel.clear()
     debounce.restart()
   }
@@ -251,15 +254,27 @@ Item {
     var field = fieldsRepeater.itemAt(root.activeIndex)
     var query = field ? field.text : ""
     if (query === "") return
-    // Set pendingGen only after exec(): stopping the previous process may
-    // flush its collector synchronously, and that stale output must still
-    // fail the generation check.
     var plan = SearchCommand.searchCommand(
       query, root.dirs[root.activeIndex].path, root.maxResults, root.maxSearchOutputBytes)
-    searchProc.errorText = ""
     searchProc.pendingInput = plan.input
-    searchProc.exec(plan.command)
     searchProc.pendingGen = root.searchGen
+    searchWatchdog.restart()
+    searchProc.exec(plan.command)
+  }
+
+  function cancelSearch() {
+    root.searchGen++
+    searchWatchdog.stop()
+    searchProc.pendingInput = ""
+    // Also clears a queued exec if the previous process has not exited.
+    searchProc.running = false
+  }
+
+  function abandonSearch() {
+    var started = searchProc.startedGen === root.searchGen
+    root.cancelSearch()
+    root.searching = false
+    root.searchError = strings.t(started ? "search.timeout" : "search.startFailed")
   }
 
   function applyResults(gen, raw) {
@@ -281,15 +296,23 @@ Item {
     })
   }
 
-  function finishSearch(gen, exitCode, stdoutText, stderrText) {
+  function finishSearch(gen, exitCode, exitStatus, stdoutText, stderrText) {
     if (gen !== root.searchGen) return
-    if (exitCode === 0) {
+    searchWatchdog.stop()
+    root.searchLimited = exitCode === SearchCommand.candidateLimitExitCode
+    if (exitCode === 0 || root.searchLimited) {
       root.applyResults(gen, stdoutText)
       return
     }
 
     root.searching = false
     resultModel.clear()
+    // GNU timeout reports 124 on TERM. Its group-wide KILL can be reported
+    // by the OS as 137 or by QProcess as signal 9 with CrashExit.
+    if (exitCode === 124 || exitCode === 137 || (exitCode === 9 && exitStatus !== 0)) {
+      root.searchError = strings.t("search.timeout")
+      return
+    }
     var detail = String(stderrText || "").trim()
     root.searchError = detail !== "" ? detail : "Search failed (exit " + exitCode + ")"
   }
@@ -422,6 +445,7 @@ Item {
     var plan = SearchCommand.completionCommand(
       field.text, root.dirs[0].path, 1, root.maxSearchOutputBytes)
     completionProc.query = field.text
+    completionProc.generation = root.searchGen
     completionProc.pendingInput = plan.input
     completionProc.exec(plan.command)
   }
@@ -429,6 +453,7 @@ Item {
   Process {
     id: completionProc
     property string query: ""
+    property int generation: 0
     property string pendingInput: ""
     stdinEnabled: true
     onStarted: {
@@ -438,7 +463,8 @@ Item {
     stdout: StdioCollector { id: completionOutput; waitForEnd: true }
     onExited: function(exitCode) {
       var field = fieldsRepeater.itemAt(0)
-      if (exitCode !== 0 || !root.opened || !field || field.text !== query) return
+      if (exitCode !== 0 && exitCode !== SearchCommand.candidateLimitExitCode) return
+      if (generation !== root.searchGen || !root.opened || !field || field.text !== query) return
       var path = completionOutput.text.split("\0")[0]
       if (path !== "") field.completeText(path.replace(/\/$/, "") + "/")
     }
@@ -508,13 +534,23 @@ Item {
     onTriggered: root.runSearch()
   }
 
+  Timer {
+    id: searchWatchdog
+    interval: root.searchTimeout
+    onTriggered: root.abandonSearch()
+  }
+
   Process {
     id: searchProc
     property int pendingGen: 0
+    property int startedGen: 0
     property string errorText: ""
     property string pendingInput: ""
     stdinEnabled: true
     onStarted: {
+      // The old exit can arrive after a new exec has already been queued.
+      startedGen = pendingGen
+      errorText = ""
       write(pendingInput)
       pendingInput = ""
     }
@@ -531,8 +567,8 @@ Item {
           searchProc.errorText += String(data || "").slice(0, remaining)
       }
     }
-    onExited: function(exitCode) {
-      root.finishSearch(searchProc.pendingGen, exitCode, searchStdout.text, searchProc.errorText)
+    onExited: function(exitCode, exitStatus) {
+      root.finishSearch(searchProc.startedGen, exitCode, exitStatus, searchStdout.text, searchProc.errorText)
     }
   }
 
@@ -712,10 +748,16 @@ Item {
 
                 Keys.onPressed: function(event) {
                   var control = (event.modifiers & Qt.ControlModifier) !== 0
+                  // Omarchy forwards Super+C/V as Ctrl+Shift+C/V when the
+                  // active window under the layer is tagged as a terminal.
+                  var terminalClipboard = event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)
                   // TextInput's own paste reads the clipboard unbounded on
                   // the GUI thread; paste through pasteProc instead.
-                  if (event.matches(StandardKey.Paste)) {
+                  if (event.matches(StandardKey.Paste) || (terminalClipboard && event.key === Qt.Key_V)) {
                     root.requestPaste(fieldRow.index, false)
+                    event.accepted = true
+                  } else if (terminalClipboard && event.key === Qt.Key_C) {
+                    input.copy()
                     event.accepted = true
                   } else if (event.key === Qt.Key_Escape) {
                     if (input.text !== "") input.text = ""
@@ -786,7 +828,10 @@ Item {
 
           ListView {
             id: resultList
-            anchors.fill: parent
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: limitNotice.visible ? limitNotice.top : parent.bottom
             model: resultModel
             clip: true
             boundsBehavior: Flickable.StopAtBounds
@@ -830,10 +875,27 @@ Item {
           }
 
           Text {
+            id: limitNotice
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            topPadding: Style.spacing.md
+            visible: root.searchLimited && resultModel.count > 0
+            text: strings.t("search.limited")
+            textFormat: Text.PlainText
+            color: root.foreground
+            opacity: 0.7
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            elide: Text.ElideRight
+          }
+
+          Text {
             anchors.centerIn: parent
             width: parent.width - Style.spacing.controlPaddingX * 2
             visible: root.activeIndex !== -1 && resultModel.count === 0
-            text: root.searching ? "Searching…" : (root.searchError || "No matches")
+            text: root.searching ? "Searching…" : (root.searchError ||
+              (root.searchLimited ? strings.t("search.limited") : "No matches"))
             textFormat: Text.PlainText
             color: root.foreground
             opacity: 0.7

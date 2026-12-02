@@ -60,6 +60,7 @@ o.bind("SUPER + ALT + X", "File search", "omarchy-shell shell toggle soufian.ope
 ## Controls
 
 - Type: fuzzy-search files and folders across your home directory
+- `Super+C` / `Super+V`: copy selected search text / paste into the search field using Omarchy's universal shortcuts
 - `Tab`: complete the current folder path
 - `Ctrl+Tab`: toggle Edit / View mode (also clickable in the mode indicator)
 - `Up` / `Down` or `Ctrl+K` / `Ctrl+J`: move the result selection
@@ -142,14 +143,19 @@ After a 150 ms typing debounce, the overlay runs
 fd --type f --type d --hidden --no-ignore-vcs --exclude .git --exclude .cache …
 ```
 
-directly into `fzf --scheme=path` in the current scope.
-There is no blocking cache-building pass or per-path Bash indexing loop;
-results use fzf's
-path-oriented ranking. Hidden entries are included and VCS ignore rules are
-disabled, minus the excluded directories listed above. `Tab` completion runs
-its own shallow `fd`/`fzf` pass over the immediate subfolders. User fzf
-options are cleared so they cannot change the output protocol. Search output
-is byte-limited before entering QML collectors and capped at 200 results.
+into `fzf --scheme=path` in the current scope, with no index to build.
+Results keep fzf's path-oriented ranking. Hidden entries are included and VCS
+ignore rules are disabled, minus the excluded directories listed above.
+
+Each search sends at most **300,000 paths or 32 MiB**, whichever comes first,
+to `fzf`. If the cap cuts the candidate list short, the overlay shows partial
+results and suggests narrowing the folder. The whole pipeline has **2 seconds**
+to finish, with a further 250 ms before forced termination; a timeout discards
+the results. `Tab` completion uses the same limits but only scans immediate
+subfolders. These limits use GNU `timeout`, `head` and `gawk`, all included on
+Omarchy. User fzf options are cleared so they cannot change the output
+protocol. Search output is capped separately at 200 results and 256 KiB
+before it reaches the overlay.
 
 Typed queries and folder scopes never appear on a command line. `/proc/<pid>/cmdline`
 is world-readable on Linux, which would expose searches to other local users
