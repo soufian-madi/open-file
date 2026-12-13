@@ -4,7 +4,8 @@
 //
 // Only formats this Qt can decode are claimed. qt6-base reads png, jpeg, bmp,
 // gif, ppm/pgm/pbm, xbm and xpm; qt6-imageformats adds tiff, webp, wbmp, icns
-// and ico/cur; qt6-svg adds svg/svgz. Deliberately absent:
+// and ico/cur; qt6-svg adds svg. Deliberately absent:
+//   - svgz: Qt expands compressed SVG before the bitmap size limit applies.
 //   - avif, heic, jxl, jp2: no plugin without kimageformats.
 //   - tga: Qt's reader handles only one uncompressed subtype and rejects
 //     typical files.
@@ -22,7 +23,7 @@ var rasterTypes = {
 // Formats that may hold more than one frame. Each is shown as a still first
 // and then handed to AnimatedImage.
 var animatedTypes = { gif: "GIF", webp: "WebP" }
-var vectorTypes = { svg: "SVG", svgz: "SVG" }
+var vectorTypes = { svg: "SVG" }
 
 // Documents and videos are never decoded here. They get a preview only when
 // the desktop already wrote a freedesktop thumbnail for them.
@@ -96,7 +97,7 @@ var binaryTypes = {
   exe: 1, dll: 1, so: 1, o: 1, a: 1, bin: 1, elf: 1, "class": 1, pyc: 1, wasm: 1,
   ttf: 1, otf: 1, woff: 1, woff2: 1, avif: 1, heic: 1, heif: 1, jxl: 1, jp2: 1, tga: 1,
   psd: 1, raw: 1, cr2: 1, nef: 1, xcf: 1, kra: 1, blend: 1, sqlite: 1, sqlite3: 1, db: 1,
-  kdbx: 1, gpg: 1
+  kdbx: 1, gpg: 1, svgz: 1
 }
 
 // Files whose first screenful may be shown as text: anything the other kinds

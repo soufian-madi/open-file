@@ -98,7 +98,9 @@ ICNS and the PBM/PGM/PPM/XBM/XPM family. Small images are enlarged by a whole
 factor without smoothing, so pixel art stays crisp. GIF and WebP animations
 play only up to 0.5 megapixels. Qt decodes animation frames on the UI thread,
 so larger animations show their first frame instead. Images never start a
-subprocess.
+subprocess. Compressed SVG files (`.svgz`) show a placeholder because Qt
+would decompress them in the shell before applying the image size limit.
+You can still open them with `Enter`.
 
 Text files look like Omarchy's `ff` preview (`bat` with `BAT_THEME=ansi`): a
 dim line-number gutter, then the first screenful of lines in your theme's

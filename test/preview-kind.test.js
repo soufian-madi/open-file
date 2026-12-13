@@ -19,11 +19,20 @@ test("classifies raster, animated and vector images case-insensitively", () => {
   for (const name of ["a.gif", "a.webp", "A.WEBP"]) {
     assert.equal(PreviewKind.kind("/p/" + name), "animated", name)
   }
-  for (const name of ["a.svg", "a.svgz", "a.SVG"]) {
+  for (const name of ["a.svg", "a.SVG"]) {
     assert.equal(PreviewKind.kind("/p/" + name), "vector", name)
   }
   for (const kind of ["image", "animated", "vector"]) assert.equal(PreviewKind.isDecodable(kind), true)
   for (const kind of ["folder", "document", "video", "file", ""]) assert.equal(PreviewKind.isDecodable(kind), false)
+})
+
+test("compressed SVGs show only a placeholder, without image or text decoding", () => {
+  for (const path of ["/p/a.svgz", "/p/a.SVGZ", "/p/icon.dark.SvGz"]) {
+    const kind = PreviewKind.kind(path)
+    assert.equal(PreviewKind.isDecodable(kind), false, path)
+    assert.equal(PreviewKind.hasThumbnail(kind), false, path)
+    assert.equal(PreviewKind.isTextCandidate(path), false, path)
+  }
 })
 
 test("does not claim formats this Qt cannot decode", () => {
@@ -64,7 +73,8 @@ test("treats a leading dot as a hidden name, not an extension", () => {
 test("labels entries for the caption", () => {
   assert.equal(PreviewKind.typeLabel("/p/a.jpg"), "JPEG image")
   assert.equal(PreviewKind.typeLabel("/p/a.webp"), "WebP image")
-  assert.equal(PreviewKind.typeLabel("/p/a.svgz"), "SVG image")
+  assert.equal(PreviewKind.typeLabel("/p/a.svg"), "SVG image")
+  assert.equal(PreviewKind.typeLabel("/p/a.svgz"), "SVGZ file")
   assert.equal(PreviewKind.typeLabel("/p/a.pdf"), "PDF document")
   assert.equal(PreviewKind.typeLabel("/p/a.mov"), "MOV video")
   assert.equal(PreviewKind.typeLabel("/p/notes.md"), "MD file")

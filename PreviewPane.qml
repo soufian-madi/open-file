@@ -136,7 +136,10 @@ Item {
     return ""
   }
 
-  readonly property string url: decodable ? PreviewKind.fileUrl(path) : thumbnailUrl
+  // Classify and encode the same path in one binding. A stale `decodable`
+  // from the previous selection must never send a new .svgz to an Image.
+  readonly property string url: PreviewKind.isDecodable(PreviewKind.kind(path))
+    ? PreviewKind.fileUrl(path) : thumbnailUrl
   readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
 
   // Square decode bound in physical pixels.
