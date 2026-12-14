@@ -2,9 +2,9 @@
 // the preview loads. Pure string work: no filesystem access and no
 // subprocess, so it is cheap enough to run on every selection change.
 //
-// Only formats this Qt can decode are claimed. qt6-base reads png, jpeg, bmp,
+// Only formats with a preview decoder are claimed. qt6-base reads png, jpeg, bmp,
 // gif, ppm/pgm/pbm, xbm and xpm; qt6-imageformats adds tiff, webp, wbmp, icns
-// and ico/cur; qt6-svg adds svg. Deliberately absent:
+// and ico/cur; the external renderer handles svg. Deliberately absent:
 //   - svgz: Qt expands compressed SVG before the bitmap size limit applies.
 //   - avif, heic, jxl, jp2: no plugin without kimageformats.
 //   - tga: Qt's reader handles only one uncompressed subtype and rejects
@@ -74,7 +74,7 @@ function kind(path) {
 
 // Kinds that are decoded in-process by an Image item.
 function isDecodable(kindName) {
-  return kindName === "image" || kindName === "animated" || kindName === "vector"
+  return kindName === "image" || kindName === "animated"
 }
 
 // Kinds that may have a freedesktop thumbnail worth showing.

@@ -29,9 +29,8 @@ import "PreviewKind.js" as PreviewKind
 //     and a large still WebP through it blocks for over 100 ms. Stills
 //     therefore never reach it, and large animations stay on their first
 //     frame, so a preview can never make typing or navigation stutter.
-//   - SVG renders at exactly sourceSize, so a 32px probe learns its aspect
-//     ratio first. Rendering it straight into the pane's box would cover
-//     the box: a 3000x30 SVG would render at 30000x300.
+//   - SVG arrives as a bounded PNG from ImagePreview, including for aspect
+//     measurement. Qt never opens the original search result.
 //
 // PDFs and videos are never decoded. If the desktop already wrote a
 // freedesktop thumbnail for one (GNOME's thumbnailer names them after the MD5
@@ -121,7 +120,7 @@ Item {
   property bool thumbnailsWanted: false
   onThumbnailKindChanged: if (thumbnailKind) thumbnailsWanted = true
 
-  readonly property string thumbnailUrl: {
+  readonly property string thumbnailPath: {
     var index = thumbnailIndex.item
     if (!thumbnailKind || index === null || !index.ready) return ""
     // Re-evaluate when a thumbnail appears or disappears.
@@ -129,17 +128,20 @@ Item {
     var names = PreviewKind.thumbnailNames(path, Qt.md5)
     for (var s = 0; s < index.lists.length; s++) {
       for (var n = 0; n < names.length; n++) {
-        var file = PreviewKind.fileUrl(thumbnailRoot + "/" + PreviewKind.thumbnailSizes[s] + "/" + names[n])
-        if (index.lists[s].indexOf(file) >= 0) return file
+        var file = thumbnailRoot + "/" + PreviewKind.thumbnailSizes[s] + "/" + names[n]
+        if (index.lists[s].indexOf(PreviewKind.fileUrl(file)) >= 0) return file
       }
     }
     return ""
   }
 
-  // Classify and encode the same path in one binding. A stale `decodable`
-  // from the previous selection must never send a new .svgz to an Image.
-  readonly property string url: PreviewKind.isDecodable(PreviewKind.kind(path))
-    ? PreviewKind.fileUrl(path) : thumbnailUrl
+  // Classify the current path directly: derived flags may briefly be stale.
+  readonly property string imagePath: {
+    var type = PreviewKind.kind(path)
+    return PreviewKind.isDecodable(type) || type === "vector" ? path : thumbnailPath
+  }
+  property string url: ""
+  property bool imagePending: false
   readonly property real dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
 
   // Square decode bound in physical pixels.
@@ -148,8 +150,7 @@ Item {
   readonly property bool stillOk: still.status === Image.Ready
     && still.implicitWidth > 0 && still.implicitHeight > 0
   readonly property bool failed: path !== "" && !thumbnailPending && !textPending && !textShown
-    && (!(decodable || thumbnailKind) || url === ""
-    || still.status === Image.Error || probe.status === Image.Error
+    && !imagePending && (url === "" || still.status === Image.Error
     || (still.status === Image.Ready && !stillOk))
   readonly property bool animating: animLoader.item !== null
     && animLoader.item.status === Image.Ready && animLoader.item.frameCount > 1
@@ -158,7 +159,7 @@ Item {
   // A raster decode is the file's real size only if the bound did not shrink
   // it. A shrunk decode has its long side exactly on the bound, so a long
   // side below the bound proves the dimensions are the original ones.
-  readonly property bool exactSize: stillOk && decodable && !vector
+  readonly property bool exactSize: stillOk && decodable
     && Math.max(still.implicitWidth, still.implicitHeight) < bound
 
   // An animation larger than the pane needs its real size to decide whether
@@ -243,19 +244,6 @@ Item {
     anchors.margins: Style.spacing.xxl
     anchors.bottomMargin: Style.spacing.lg
 
-    // SVG aspect probe: covers a 32px square, so its bitmap is at most a few
-    // kilobytes for ordinary art and stays small even for extreme ratios.
-    Image {
-      id: probe
-      visible: false
-      asynchronous: true
-      cache: false
-      fillMode: Image.PreserveAspectFit
-      sourceSize.width: 32
-      sourceSize.height: 32
-      source: pane.vector && stage.width > 0 && stage.height > 0 ? pane.url : ""
-    }
-
     Image {
       id: sizeProbe
       visible: false
@@ -270,14 +258,6 @@ Item {
         pane.measuredUrl = pane.url
       }
     }
-
-    readonly property bool probeOk: probe.status === Image.Ready
-      && probe.implicitWidth > 0 && probe.implicitHeight > 0
-    readonly property real vectorAspect: probeOk ? probe.implicitWidth / probe.implicitHeight : 0
-    readonly property real vectorWidth: vectorAspect <= 0 ? 0
-      : Math.min(width, height * vectorAspect)
-    readonly property real vectorHeight: vectorAspect <= 0 ? 0
-      : Math.min(height, width / vectorAspect)
 
     ClippingRectangle {
       id: frame
@@ -316,13 +296,10 @@ Item {
         asynchronous: true
         cache: false
         autoTransform: true
-        // Raster: shrink-only bound (Stretch). SVG: render at the fitted box.
-        fillMode: pane.vector ? Image.PreserveAspectFit : Image.Stretch
-        sourceSize.width: pane.vector ? Math.ceil(stage.vectorWidth * pane.dpr) : pane.bound
-        sourceSize.height: pane.vector ? Math.ceil(stage.vectorHeight * pane.dpr) : pane.bound
-        source: pane.bound <= 0 ? ""
-          : pane.vector ? (stage.vectorWidth > 0 ? pane.url : "")
-          : pane.url
+        fillMode: Image.Stretch
+        sourceSize.width: pane.bound
+        sourceSize.height: pane.bound
+        source: pane.bound <= 0 ? "" : pane.url
         // Whole-number enlargement stays sharp; shrinking is smoothed.
         smooth: pane.placedScale < 1 || pane.vector
       }

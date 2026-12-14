@@ -906,6 +906,11 @@ Item {
           }
         }
 
+        ImagePreview {
+          id: imagePreview
+          path: previewPane.imagePath
+        }
+
         PreviewPane {
           id: previewPane
           anchors.top: fieldsColumn.bottom
@@ -916,6 +921,8 @@ Item {
           width: Math.max(root.previewMinWidth, Math.round(parent.width * 0.4))
           visible: root.showPreview && root.activeIndex !== -1
           path: root.previewPath
+          url: imagePreview.url
+          imagePending: imagePreview.pending
           textPath: root.textPreviewPath
           textLines: root.textPreviewLines
           textDone: root.textPreviewDone

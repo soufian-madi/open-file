@@ -25,7 +25,7 @@ function imageBlocks(source) {
 
 test("decodes every preview image off the GUI thread and without caching", () => {
   const blocks = imageBlocks(pane)
-  assert.ok(blocks.length >= 4, "expected probe, sizeProbe, still and animated images")
+  assert.equal(blocks.length, 3, "expected sizeProbe, still and animated images only")
   for (const { type, id, block } of blocks) {
     assert.match(block, /^\s*asynchronous: true$/m, `${type} ${id}`)
     assert.match(block, /^\s*cache: false$/m, `${type} ${id}`)
@@ -38,10 +38,18 @@ test("bounds the still image decode with sourceSize and a shrink-only fill", () 
   assert.match(still.block, /^\s*sourceSize\.width: .*pane\.bound$/m)
   assert.match(still.block, /^\s*sourceSize\.height: .*pane\.bound$/m)
   // PreserveAspectFit makes Qt scale the decode up to cover sourceSize, so
-  // raster images must use Stretch; only SVG renders with a preserving fill.
-  assert.match(still.block, /^\s*fillMode: pane\.vector \? Image\.PreserveAspectFit : Image\.Stretch$/m)
+  // the helper's PNG and ordinary raster images both use Stretch.
+  assert.match(still.block, /^\s*fillMode: Image\.Stretch$/m)
   assert.match(still.block, /^\s*autoTransform: true$/m)
   assert.match(pane, /readonly property int bound: Math\.ceil\(Math\.max\(stage\.width, stage\.height\) \* dpr\)/)
+})
+
+test("all Qt image sources use the helper snapshot, including the size probe", () => {
+  assert.match(fzf, /^\s*url: imagePreview\.url$/m)
+  for (const { block } of imageBlocks(pane)) {
+    const source = block.match(/^\s*source: (.+)$/m)[1]
+    assert.match(source, /^(?:pane\.url|pane\.bound <= 0 \? "" : pane\.url|pane\.multiFrame && !pane\.exactSize && !pane\.measured \? pane\.url : "")$/)
+  }
 })
 
 test("hands animations the still's exact size and gates them on a pixel budget", () => {
@@ -166,7 +174,7 @@ test("looks thumbnails up in-process and never generates them", () => {
   assert.match(pane, /PreviewKind\.thumbnailNames\(path, Qt\.md5\)/)
   assert.equal((pane.match(/FolderListModel \{/g) || []).length, 3)
   // Thumbnail sizes are the document's, not the thumbnail's: no dimensions.
-  assert.match(pane, /readonly property bool exactSize: stillOk && decodable && !vector/)
+  assert.match(pane, /readonly property bool exactSize: stillOk && decodable/)
   assert.match(fzf, /^\s*thumbnailRoot: root\.cacheHome \+ "\/thumbnails"$/m)
   // No generator is ever invoked (the pane also has no Process at all).
   assert.doesNotMatch(pane + fzf, /[\w-]+-thumbnailer|ffmpegthumbnailer|pdftoppm|org\.freedesktop\.thumbnails/)

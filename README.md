@@ -92,15 +92,24 @@ lasts while the plugin is loaded; a shell restart returns to Edit mode.
 The preview follows the selection after a short pause, so holding an arrow
 key doesn't decode every image you pass. It never takes keyboard focus.
 Images are decoded in the background and scaled to the pane, so a large
-photo never stays in memory at full resolution. Supported
-formats are the ones Qt reads here: PNG, JPEG, GIF, WebP, SVG, BMP, TIFF, ICO,
+photo never stays in memory at full resolution. Supported raster
+formats include PNG, JPEG, GIF, WebP, BMP, TIFF, ICO,
 ICNS and the PBM/PGM/PPM/XBM/XPM family. Small images are enlarged by a whole
 factor without smoothing, so pixel art stays crisp. GIF and WebP animations
 play only up to 0.5 megapixels. Qt decodes animation frames on the UI thread,
-so larger animations show their first frame instead. Images never start a
-subprocess. Compressed SVG files (`.svgz`) show a placeholder because Qt
-would decompress them in the shell before applying the image size limit.
-You can still open them with `Enter`.
+so larger animations show their first frame instead.
+
+SVG previews use `rsvg-convert` (Arch: `librsvg`) outside the shell. It reads
+up to 2 MiB of SVG over standard input, without a base URL for loading local
+images. Rendering is limited to 2 seconds and 256 MiB of address space. The
+pane receives a PNG at most 640 × 640 pixels and 2 MiB. Compressed SVGs,
+failed renders and missing tools show a placeholder. `Enter` still opens the file.
+
+Qt can recognize SVG content even under a different extension. A Python 3
+helper checks raster signatures and passes Qt a sealed in-memory copy, so the
+file cannot change between the check and the preview. Raster files above
+32 MiB show a placeholder. The helper releases the snapshot when the selection
+changes or the overlay closes. No preview files are written to disk.
 
 Text files look like Omarchy's `ff` preview (`bat` with `BAT_THEME=ansi`): a
 dim line-number gutter, then the first screenful of lines in your theme's
@@ -193,10 +202,10 @@ failure the running shell keeps returning that error for every widget load from
 the plugin directory until `omarchy restart shell` — renaming alone does not
 clear it.
 
-Run the parser, search-pipeline, and completion tests with:
+Run the tests on Linux with Python 3 and `rsvg-convert` installed:
 
 ```bash
-node --test
+node --test test/*.test.js
 ```
 
 ## License

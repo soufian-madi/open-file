@@ -28,10 +28,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install search dependencies
+      - name: Install search and image preview dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends fd-find gawk
+          sudo apt-get install --yes --no-install-recommends fd-find gawk librsvg2-bin
           # Match Omarchy: Ubuntu's uutils timeout can leave pipeline
           # children running after --kill-after.
           if ! timeout --version | grep -F 'GNU coreutils'; then

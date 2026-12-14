@@ -22,8 +22,8 @@ test("classifies raster, animated and vector images case-insensitively", () => {
   for (const name of ["a.svg", "a.SVG"]) {
     assert.equal(PreviewKind.kind("/p/" + name), "vector", name)
   }
-  for (const kind of ["image", "animated", "vector"]) assert.equal(PreviewKind.isDecodable(kind), true)
-  for (const kind of ["folder", "document", "video", "file", ""]) assert.equal(PreviewKind.isDecodable(kind), false)
+  for (const kind of ["image", "animated"]) assert.equal(PreviewKind.isDecodable(kind), true)
+  for (const kind of ["vector", "folder", "document", "video", "file", ""]) assert.equal(PreviewKind.isDecodable(kind), false)
 })
 
 test("compressed SVGs show only a placeholder, without image or text decoding", () => {
